@@ -80,11 +80,11 @@ echo '{"recipes":[
   {"name":"...","description":"...","recipeServings":4,
    "prepTime":"15 Minuten","performTime":"30 Minuten","totalTime":"45 Minuten",
    "ingredients":["Menge + Zutat", "..."],
-   "instructions":["Schritt 1 ...","Schritt 2 ..."],"day":"Mo"},
+   "instructions":["Schritt 1 ...","Schritt 2 ..."]},
   { ... }
 ]}' | python ~/.claude/skills/meal-plan/mealie_api.py week-recipes-set
 ```
-Rezepte vollständig ausformulieren (konkrete Mengen, Temperaturen, Garzeiten — keine Platzhalter, keine bloßen Links). Bekannte Favoriten (🟢), die schon im Pool sind, **nicht** erneut anlegen.
+Rezepte vollständig ausformulieren (konkrete Mengen, Temperaturen, Garzeiten — keine Platzhalter, keine bloßen Links). Bekannte Favoriten (🟢), die schon im Pool sind, **nicht** erneut anlegen. Die Tag-Zuordnung (welches Gericht an welchem Tag) wird **nicht** am Rezept gespeichert — sie wird erst in **6d** über das `date`-Feld in den Kalender geschrieben. (Merk dir die Tag→Gericht-Zuordnung aus deinem Plan für 6d.)
 
 **6b. Vorrats-Check + Nicht-Lebensmittel abfragen** (genau hier, in **einer** AskUserQuestion-Runde mit zwei Fragen):
 
@@ -106,13 +106,26 @@ echo '{"list":"Wocheneinkauf","mode":"replace","items":[
 ```
 `mode:"replace"` (Standard) baut die Liste jede Woche neu auf. Nur wenn der Nutzer möchte, dass von der Frau manuell ergänzte Artikel erhalten bleiben → `mode:"append"`.
 
-**6d. (Optional) Kalender-Ansicht.** Für eine Tag-für-Tag-Ansicht in Mealie:
-```
-echo '{"entries":[{"date":"2026-06-22","entryType":"dinner","recipe":"Gericht A"}]}' \
-  | python ~/.claude/skills/meal-plan/mealie_api.py mealplan-set
-```
+**6d. Kalender füllen (Meal-Planner).** Verteile die Woche Tag-für-Tag in Mealies Meal-Planner, getrennt nach **Mittag (`lunch`)** und **Abend (`dinner`)**. So sieht die Frau direkt im Kalender, was wann ansteht.
 
-**6e. Im Chat NUR kurz zusammenfassen:** pro Tag eine Zeile (Gericht + Herkunft 🟢/✨), Reste-/Timing-Hinweise, und die Mealie-Links (Rezepte-Pool gefiltert auf `aktuell`, Einkaufsliste). Keine vollständigen Rezepte mehr in den Chat schreiben — sie stehen in Mealie.
+Regeln:
+- **Abendessen** = das gekochte Tagesgericht → `{"date","entryType":"dinner","recipe":"<Name>"}`. **Dienstag = Takeaway → kein Dinner** (außer der Nutzer hat unter „Besonderheiten" gesagt, dass Di gekocht wird). **Frühstück nie** eintragen.
+- **Mittagessen (Hybrid):**
+  - **Reste vom Vortag** → verlinke einfach das **Rezept des Vortagsgerichts**: `{"date","entryType":"lunch","recipe":"<Vortagsgericht>"}` (anklickbar im Kalender).
+  - **Frischer Salat/Bowl ohne eigenes Rezept** → als Notiz: `{"date","entryType":"lunch","title":"Frischer Salat","text":"kurz, woraus"}`.
+- Nutze die **exakten Rezeptnamen** aus 6a (bzw. die Pool-Namen der 🟢-Favoriten). `recipe` akzeptiert Name **oder** slug.
+
+```
+echo '{"replace":true,"entries":[
+  {"date":"2026-06-22","entryType":"dinner","recipe":"Gericht A"},
+  {"date":"2026-06-23","entryType":"lunch","recipe":"Gericht A"},
+  {"date":"2026-06-23","entryType":"dinner","recipe":"Gericht B"},
+  {"date":"2026-06-24","entryType":"lunch","title":"Frischer Salat","text":"Feldsalat, Radieschen, Sauerteig"}
+]}' | python ~/.claude/skills/meal-plan/mealie_api.py mealplan-set
+```
+`replace:true` (Default) baut den Kalender im betroffenen Datumsbereich jede Woche neu auf (idempotent — erneuter Lauf dupliziert nicht). Nur wenn manuell ergänzte Kalender-Einträge erhalten bleiben sollen → `replace:false`.
+
+**6e. Im Chat NUR kurz zusammenfassen:** pro Tag eine Zeile (Gericht + Herkunft 🟢/✨), Reste-/Timing-Hinweise, und die Mealie-Links (Rezepte-Pool gefiltert auf `aktuell`, Einkaufsliste, **Meal-Planner/Kalender**). Erwähne, dass der Kalender mit Mittag/Abend gefüllt ist. Keine vollständigen Rezepte mehr in den Chat schreiben — sie stehen in Mealie.
 
 ### 7. History aktualisieren
 
@@ -148,7 +161,7 @@ Befehle (Details + JSON-Formate stehen im Skript-Header und in `mealie-api.md`):
 | Favorit nach dem Kochen festlegen | `… promote` (stdin: `{"names":[…]}`) |
 | Alte Wochen-Rezepte löschen | `… clear-week` |
 | Einkaufsliste + Shop-Labels setzen | `… shopping-set` (stdin: `{"list","items":[{name,label}]}`) |
-| Kalender-Eintrag (optional) | `… mealplan-set` (stdin: `{"entries":[…]}`) |
+| Wochen-Kalender füllen (Mittag/Abend) | `… mealplan-set` (stdin: `{"replace":true,"entries":[{date,entryType,recipe\|title,text}]}`) |
 | Einzelnes Rezept anlegen (selten) | `… add` (stdin: ein Rezept-JSON) |
 
 Hintergrund Rezepte: robuster Weg POST(Name) → GET → Felder setzen → PUT; fehlende Tags/Kategorien/Labels werden automatisch erstellt. Pfad-Unterschiede (`households` vs `groups`) erkennt das Skript selbst.

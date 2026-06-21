@@ -36,10 +36,20 @@ Befehle
       mode 'replace' (Standard) baut die Liste neu auf; 'append' haengt nur an
       (nutzen, wenn manuell hinzugefuegte Artikel der Frau erhalten bleiben sollen).
 
-  mealplan-set < days.json            (optional, Kalender-Ansicht)
-        {"entries":[ {"date":"YYYY-MM-DD","entryType":"dinner",
-                      "recipe":"<Name oder slug>"} , ... ]}
-      Alternativ pro Eintrag "title"/"text" statt "recipe" fuer reine Notizen.
+  mealplan-set < days.json            (Wochen-Kalender / Meal-Planner)
+        {"replace":true, "entries":[
+           {"date":"YYYY-MM-DD","entryType":"dinner","recipe":"<Name|slug>"},
+           {"date":"YYYY-MM-DD","entryType":"lunch","recipe":"<Vortagsgericht>"},
+           {"date":"YYYY-MM-DD","entryType":"lunch","title":"Frischer Salat",
+            "text":"..."} , ... ]}
+      entryType: dinner | lunch | breakfast | side.
+      Pro Eintrag ENTWEDER "recipe" (verlinktes Rezept) ODER "title"/"text"
+      (reine Notiz, z.B. fuer einen frischen Salat ohne eigenes Rezept).
+      Reste-Mittagessen referenzieren einfach das "recipe" des Vortags (Link).
+      replace (Default true): loescht zuerst alle vorhandenen Kalender-Eintraege
+      im Datumsbereich der Eingabe [min(date)..max(date)], damit ein erneuter
+      Lauf nicht dupliziert. replace:false haengt nur an (manuell ergaenzte
+      Eintraege der Frau bleiben dann erhalten).
 
 Hintergrund Rezepte: Mealie akzeptiert kein partielles PATCH mit nackten
 Zutaten-Strings (500). Robust ist: POST (Name) -> GET (volles Objekt) ->
@@ -382,12 +392,33 @@ def _recipe_id(ref, index):
     return rec["id"] if st == 200 else None
 
 
+def _clear_mealplan_range(pref, start, end):
+    """Loescht alle Mealplan-Eintraege im Bereich [start..end] (inkl.)."""
+    st, d = api("GET", f"/api/{pref}/mealplans?start_date={start}&end_date={end}&perPage=200")
+    if st != 200 or not isinstance(d, dict):
+        print(f"  ! Bestehende Kalender-Eintraege nicht ladbar ({st}) - ueberspringe Replace", file=sys.stderr)
+        return 0
+    n = 0
+    for it in d.get("items", []):
+        s, _ = api("DELETE", f"/api/{pref}/mealplans/{it['id']}")
+        if s in (200, 204):
+            n += 1
+    return n
+
+
 def cmd_mealplan_set():
     data = json.load(sys.stdin)
     entries = data.get("entries", [])
     if not entries:
         die("Keine Eintraege (erwartet {\"entries\":[...]}).")
     pref = _detect_prefix("mealplans")
+
+    if data.get("replace", True):
+        dates = [e["date"] for e in entries if e.get("date")]
+        if dates:
+            removed = _clear_mealplan_range(pref, min(dates), max(dates))
+            print(f"Replace: {removed} vorhandene Kalender-Eintraege im Bereich entfernt.")
+
     index = None
     ok = 0
     for e in entries:

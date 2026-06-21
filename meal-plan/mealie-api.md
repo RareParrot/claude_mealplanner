@@ -94,11 +94,21 @@ einem Versions-Upgrade weiter.
 | Item anlegen (einzeln) | `POST /api/households/shopping/items` |
 | Item löschen | `DELETE /api/households/shopping/items/{id}` |
 | Labels | `GET/POST /api/groups/labels` `{"name":"Aldi"}` → `{id,name,color}` |
+| Mealplan auflisten (Bereich) | `GET /api/households/mealplans?start_date=YYYY-MM-DD&end_date=YYYY-MM-DD&perPage=200` → Feld `items` |
 | Mealplan-Eintrag | `POST /api/households/mealplans` `{date,entryType,recipeId\|title,text}` |
 | Mealplan löschen | `DELETE /api/households/mealplans/{id}` |
 
 Hinweis: Wird ein Rezept gelöscht, entfernt Mealie zugehörige Mealplan-Einträge
 automatisch (kaskadierend). Labels `Aldi` und `Rewe-Edeka` sind bereits angelegt.
+
+**Mealplan-Konvention (Workflow):** Pro Tag werden `lunch` und `dinner` getrennt
+eingetragen (`entryType`: `breakfast|lunch|dinner|side`). Abendessen = das gekochte
+Rezept (`recipeId`/`recipe`). Mittagessen **hybrid**: Reste vom Vortag verlinken einfach
+das Rezept des Vortagsgerichts; ein frischer Salat ohne eigenes Rezept wird als Notiz
+(`title`/`text`) gesetzt. `mealie_api.py mealplan-set` baut den Kalender per **Replace**
+(Default) im Datumsbereich der Eingabe neu auf — es löscht vorhandene Einträge in
+`[min(date)..max(date)]` (GET-Bereich oben → `DELETE`) und legt dann neu an. So bleibt der
+Schritt idempotent; `replace:false` hängt nur an.
 
 **Shape: Shopping-Item** (Freitext-Artikel mit Shop-Label):
 ```json
@@ -124,7 +134,7 @@ das Modell formuliert einmal, das Skript erledigt die API-Calls.
 | `promote` | `{"names":[…]}` / `{"slugs":[…]}` | Tag `aktuell` → `Speiseplan` |
 | `clear-week` | — | löscht alle `aktuell`-Rezepte |
 | `shopping-set` | `{"list","mode","items":[{name,label}]}` | (re)befüllt Einkaufsliste mit Labels |
-| `mealplan-set` | `{"entries":[{date,entryType,recipe}]}` | Kalender-Einträge (optional) |
+| `mealplan-set` | `{"replace":true,"entries":[{date,entryType,recipe\|title,text}]}` | füllt den Wochen-Kalender (Mittag/Abend); Replace im Datumsbereich (idempotent) |
 
 Genaue Feldlisten stehen im Docstring-Header von `mealie_api.py`.
 
