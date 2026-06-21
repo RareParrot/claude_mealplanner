@@ -1,0 +1,5 @@
+{
+  "base_url": "https://mealie.example.com",
+  "token": "PASTE_YOUR_MEALIE_LONG_LIVED_API_TOKEN_HERE",
+  "_note": "Copy this file to mealie.json (same directory) and fill in your values. mealie.json is gitignored - never commit it. Rotate the token in Mealie under Settings > API Tokens if it ever leaks."
+}

@@ -1,0 +1,8 @@
+# Real Mealie credentials — NEVER commit. Use mealie.json.example as the template.
+mealie.json
+**/mealie.json
+
+# Python build artifacts
+__pycache__/
+**/__pycache__/
+*.pyc
