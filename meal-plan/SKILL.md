@@ -13,7 +13,7 @@ Hilft dem Nutzer, einen Wochen-/Mehrtages-Speiseplan zu erstellen. Immer auf Deu
 
 Favoriten werden **nachträglich** aufgenommen: Wenn der Nutzer ein Gericht der **letzten Woche** lobt („das X war super, nimm es auf"), muss das vollständige Rezept **nicht** rekonstruiert werden — es liegt bereits in Mealie mit Tag `aktuell` (siehe Step 6). Mach es so:
 
-1. Zeige die Wochen-Rezepte: `python ~/.claude/skills/meal-plan/mealie_api.py list --tag aktuell`.
+1. Zeige **alle** Wochen-Rezepte: `python ~/.claude/skills/meal-plan/mealie_api.py list --tag aktuell`. Das umfasst **Abend- UND Mittagsgerichte** (z. B. eigenständige Salat-/Bowl-Rezepte). Biete jedes davon als Favoriten-Kandidat an — **Mittagsgerichte nicht vergessen**, nicht nur Abendessen.
 2. Promote die genannten Gerichte (Tag `aktuell` → `Speiseplan`):
    ```
    echo '{"names":["Gericht A","Gericht B"]}' | python ~/.claude/skills/meal-plan/mealie_api.py promote
@@ -24,7 +24,9 @@ Favoriten werden **nachträglich** aufgenommen: Wenn der Nutzer ein Gericht der 
 
 1. Lies `history.md` im Skill-Verzeichnis (`~/.claude/skills/meal-plan/history.md`). Merke dir die Gerichte und Hauptzutaten der letzten ~4 Wochen, um sie im neuen Plan zu vermeiden und für Küchen-Abwechslung zu sorgen.
 2. Lade den **Favoriten-Pool**: `python ~/.claude/skills/meal-plan/mealie_api.py list`. Das blendet `aktuell`-Rezepte automatisch aus → du siehst nur die echten Favoriten, aus denen du mischst.
-3. **Wenn der Nutzer keine Favoriten mehr promoten will:** räume die alten Wochen-Rezepte auf: `python ~/.claude/skills/meal-plan/mealie_api.py clear-week`. (Erst NACH Step 0, damit nichts verloren geht, das noch promotet werden soll.)
+3. Lies `banned.md` im Skill-Verzeichnis (`~/.claude/skills/meal-plan/banned.md`). Merke dir die verbotenen Zutaten — sie dürfen in **keinem** Plan vorkommen (siehe Step 4).
+4. Lies `inventar.md` im Skill-Verzeichnis (`~/.claude/skills/meal-plan/inventar.md`) — die **frischen Lebensmittel, die schon da sind** (Gemüse, Käse, Eier, Milchprodukte …). Sie sollen im Plan **möglichst vollständig verbraucht** werden (siehe Step 4). Merke dir das `Stand:`-Datum. Ist die Datei leer/fehlt, entfällt die Inventar-Logik einfach.
+5. **Wenn der Nutzer keine Favoriten mehr promoten will:** räume die alten Wochen-Rezepte auf: `python ~/.claude/skills/meal-plan/mealie_api.py clear-week`. (Erst NACH Step 0, damit nichts verloren geht, das noch promotet werden soll.)
 
 ### 2. Kontext einholen
 
@@ -32,6 +34,13 @@ Stelle exakt **diese zwei Fragen** mit AskUserQuestion (keine weiteren Fragen):
 
 1. **Zeitraum:** "Von wann bis wann soll der Plan gehen?"
 2. **Besonderheiten:** "Gibt es Tage mit Besonderheiten (kein Essen, mehr Gäste, Einladungen, Events)?"
+
+**Einzige Zusatzfrage — Wochenend-Mittag:** Liegt ein Samstag/Sonntag im Zeitraum, frage danach (eine weitere AskUserQuestion, **eine** Frage pro Wochenendtag oder eine gemeinsame, je nachdem was kompakter ist): „Was soll es am Sa/So mittags geben?" mit den Optionen
+- **Reste** → Vorabend mit 4 Portionen kochen und Reste einplanen
+- **Richtiges Rezept** → ein vollständiges Mittagsgericht mit eigenem Mealie-Rezept (kein bloßer Notiz-Salat)
+- **Nichts / auswärts** → kein Eintrag
+
+Diese Frage ist gewollt (der Nutzer hat sie ausdrücklich gewünscht), obwohl sonst so wenig wie möglich gefragt wird.
 
 **Explizit NICHT fragen nach:**
 - Allergenen, Unverträglichkeiten, Ernährungseinschränkungen
@@ -43,7 +52,10 @@ Stelle exakt **diese zwei Fragen** mit AskUserQuestion (keine weiteren Fragen):
 
 - **2 Personen**, aber **4 Portionen** kochen, wenn am Folgetag Reste-Mittagessen sinnvoll ist
 - **Dienstag = Takeaway-Tag** → immer ohne Abendessen-Planung, **außer** der Nutzer erwähnt unter "Besonderheiten" ausdrücklich, dass Di gekocht wird
-- Mittagessen = Reste vom Vortag oder frische Salate/Bowls (wenn keine Reste verfügbar sind → frischen Salat einplanen und dessen Zutaten in Einkaufsliste)
+- **Mittagessen:**
+  - **Reste vom Vortag**, wo sinnvoll (dafür abends 4 Portionen kochen)
+  - **Werktage ohne Reste = Takeaway** (der Nutzer isst dann auf der Arbeit). **Keine** Lückenfüller-Salate/Bowls mehr einplanen und keine Salat-Zutaten auf die Einkaufsliste — das ist bewusst so und wird über die nächsten Wochen evaluiert.
+  - **Wochenende** → wie in Step 2 beantwortet (Reste / richtiges Rezept / nichts)
 - Frühstück wird **nicht** geplant
 - Wochenende: gerne aufwändiger; Wochentage: schnell (30–45 Min), gesund
 - **Überwiegend vegetarisch**, 1–2 Fleisch-/Fischgerichte pro Woche OK
@@ -53,8 +65,16 @@ Stelle exakt **diese zwei Fragen** mit AskUserQuestion (keine weiteren Fragen):
 
 ### 4. Plan entwerfen — Mix aus bekannt + neu
 
-- **Mische bekannte Rezepte aus dem Mealie-Pool mit neuen Gerichten — aktuell mit klarem Übergewicht auf NEU.** Nimm pro Woche nur **1–2 bekannte Favoriten** aus dem Pool dazu, der Rest sind neue Gerichte. Hintergrund: Der Pool ist noch klein. Wenn er über die Zeit wächst und besser zu Saison/Abwechslung passt, darf der bekannte Anteil steigen.
-- Wähle bekannte Rezepte nur, wenn sie passen: **Saison**, **Länderküchen-Abwechslung** und **nicht** in den letzten 3–4 Wochen laut `history.md` gekocht.
+- **Verbotene Zutaten (harte Regel):** Schlage **niemals** eine Zutat aus `banned.md` vor — weder in neuen Gerichten noch bei der Auswahl von Pool-Favoriten (anhand ihrer bekannten Hauptzutat; kein tiefes Rezept-Fetch nötig). Im Zweifel das Gericht weglassen oder eine erlaubte Alternative wählen.
+- **Mischung bekannt/neu — Übergewicht auf FAVORITEN:** Pro Woche **genau 1 neues Abendgericht** (✨), **alle übrigen Abendessen sind Favoriten** (🟢) aus dem Mealie-Pool. Hintergrund: Der Pool ist inzwischen groß genug, und der Nutzer will seine Favoriten öfter essen.
+  - **Einzige Ausnahme:** Wenn ein größerer Inventar-Posten (siehe unten) sich mit **keinem** passenden Favoriten sinnvoll verbrauchen lässt, ist ein **2. neues Gericht** erlaubt. Im Plan kurz begründen („✨ #2 wegen 1 kg Rote Bete").
+  - Ein Wochenend-Mittagsgericht mit eigenem Rezept (Step 2) zählt **nicht** zu dieser Quote — dafür gern auch Pool-Rezepte nehmen.
+- Wähle bekannte Rezepte nur, wenn sie passen: **Saison**, **Länderküchen-Abwechslung** und **nicht** in den letzten 3–4 Wochen laut `history.md` gekocht. (Für Party-/Gäste-Rezepte mit 12 Portionen und Plätzchen gilt: nicht für den normalen Wochenplan verwenden.)
+- **Inventar verbrauchen (`inventar.md`):** Was dort steht, ist **schon da** und soll aufgebraucht werden, bevor es schlecht wird.
+  - Wähle Favoriten bewusst so, dass sie Inventar-Posten verbrauchen, und **passe sie leicht an**, wenn das hilft (Gemüse tauschen/ergänzen, Beilage ändern — z. B. Japchae mit Rotkohl statt Spinat). Das neue Gericht gezielt auf die **schwer verwertbaren** Reste ausrichten.
+  - **Empfindliches zuerst** (Blattgemüse, Kräuter, Frühlingszwiebeln, Joghurt, offener Käse) früh in der Woche, **Robustes** (Kartoffeln, Karotten, Rote Bete, Kohl, Zwiebeln, Knoblauch) darf später kommen.
+  - Kleinmengen/Aromaten (Ingwer, Chili, Knoblauch, Schalotten, Käsereste) einfach dort einbauen, wo sie passen — sie müssen kein Gericht tragen.
+  - Inventar hat **keinen** Vorrang vor Saison, Abwechslung oder `banned.md`. Wenn sich etwas nicht sinnvoll verwerten lässt, im Plan ehrlich sagen, was übrig bleibt.
 - Vermeide Gerichte und Haupt-Proteine/Hauptzutaten, die laut `history.md` in den letzten 3–4 Wochen schon auf dem Tisch waren
 - Variiere Länderküchen bewusst (italienisch, asiatisch, indisch, orientalisch, deutsch/regional-saisonal, mexikanisch, französisch, japanisch, …)
 - Achte auf Resteverwertungs-Logik (was wärmt gut auf? was nicht?)
@@ -66,9 +86,12 @@ Präsentiere den Entwurf kompakt und strukturiert:
 - Pro Tag: Gericht + kurze Beschreibung + Zeitangabe + Portionenzahl
 - Markiere die **Herkunft** je Gericht: 🟢 = bekannt aus Mealie, ✨ = neu
 - Hinweise zur Resteverwertung
+- **Inventar-Bilanz:** kurz, welche Inventar-Posten in welchem Gericht verbraucht werden und was voraussichtlich **übrig bleibt**. Nenne das `Stand:`-Datum von `inventar.md`; ist es älter als ~4 Tage, weise darauf hin („Inventar vom … — noch aktuell?").
 - Einkaufs-Timing-Hinweise (besonders für Fisch/Fleisch und empfindliches Gemüse)
 
 Dann fragen: "Bist du mit der Auswahl zufrieden oder sollen wir etwas ändern?"
+
+**Feedback-Schleife für verbotene Zutaten:** Wenn der Nutzer eine **Zutat** ablehnt (nicht nur ein einzelnes Gericht), frage kurz nach, ob das ein **dauerhaftes** Verbot sein soll (vs. ein einmaliger Tausch nur für diese Woche). Bei dauerhaftem Verbot: hänge die Zutat an `banned.md` (unter `## Verboten`) an und plane den betroffenen Slot neu. Bei einmaligem Tausch: nur diese Woche ersetzen, `banned.md` unverändert lassen.
 
 ### 6. Nach Bestätigung: alles nach Mealie schreiben (statt in den Chat)
 
@@ -84,7 +107,7 @@ echo '{"recipes":[
   { ... }
 ]}' | python ~/.claude/skills/meal-plan/mealie_api.py week-recipes-set
 ```
-Rezepte vollständig ausformulieren (konkrete Mengen, Temperaturen, Garzeiten — keine Platzhalter, keine bloßen Links). Bekannte Favoriten (🟢), die schon im Pool sind, **nicht** erneut anlegen. Die Tag-Zuordnung (welches Gericht an welchem Tag) wird **nicht** am Rezept gespeichert — sie wird erst in **6d** über das `date`-Feld in den Kalender geschrieben. (Merk dir die Tag→Gericht-Zuordnung aus deinem Plan für 6d.)
+Rezepte vollständig ausformulieren (konkrete Mengen, Temperaturen, Garzeiten — keine Platzhalter, keine bloßen Links). Das gilt auch für ein **Wochenend-Mittagsgericht** („Richtiges Rezept" aus Step 2): es bekommt ein vollständiges Rezept, damit klar ist, wie es zubereitet wird. Bekannte Favoriten (🟢), die schon im Pool sind, **nicht** erneut anlegen — **außer** du hast sie für das Inventar spürbar angepasst: dann die angepasste Version als eigenes `aktuell`-Rezept mit leicht abgewandeltem Namen anlegen (z. B. „Japchae mit Rotkohl"), damit die Zubereitung in Mealie zur Woche passt. Den Pool-Favoriten selbst nicht überschreiben. Die Tag-Zuordnung (welches Gericht an welchem Tag) wird **nicht** am Rezept gespeichert — sie wird erst in **6d** über das `date`-Feld in den Kalender geschrieben. (Merk dir die Tag→Gericht-Zuordnung aus deinem Plan für 6d.)
 
 **6b. Vorrats-Check + Nicht-Lebensmittel abfragen** (genau hier, in **einer** AskUserQuestion-Runde mit zwei Fragen):
 
@@ -93,7 +116,7 @@ Rezepte vollständig ausformulieren (konkrete Mengen, Temperaturen, Garzeiten �
 
 Wenn der Nutzer sagt, ein Vorrat soll dauerhaft anders behandelt werden („X habe ich immer da" / „X bitte immer mitkaufen"), `pantry.md` entsprechend pflegen.
 
-**6c. Einkaufsliste mit Shop-Labels anlegen.** Es kommen nur **frische/zu kaufende** Zutaten auf die Liste — **Vorräte aus `pantry.md` werden weggelassen**, außer der Nutzer hat sie in 6b als fehlend markiert. Teile **jeden** Artikel einem Shop zu und setze das passende `label`:
+**6c. Einkaufsliste mit Shop-Labels anlegen.** Es kommen nur **frische/zu kaufende** Zutaten auf die Liste — **Vorräte aus `pantry.md` werden weggelassen**, außer der Nutzer hat sie in 6b als fehlend markiert. **Inventar-Posten aus `inventar.md` werden verrechnet:** nur die **Differenz** kaufen (Rezept braucht 1,5 kg Kartoffeln, 1 kg da → „500 g Kartoffeln"). Bei Inventar mit „Menge offen" (z. B. Parmesan) davon ausgehen, dass es reicht, und nichts kaufen. Teile **jeden** Artikel einem Shop zu und setze das passende `label`:
 - **`Aldi`** — generisches Standard-Sortiment: Gemüse/Obst (Standard), Milchprodukte, Reis, Konserven, generische Vorräte, **generische Drogerie-/Haushaltsartikel**.
 - **`Rewe-Edeka`** — Spezielles: frisches Fleisch/Fisch, Spezial-Gemüse das Aldi nicht führt, **De-Cecco-Pasta**, internationale/Asia-Zutaten, Gewürze, bestimmte Marken. **Im Zweifel (Lebensmittel) → `Rewe-Edeka`** (mehr Auswahl). Bei generischen Nicht-Lebensmitteln im Zweifel → `Aldi`.
 ```
@@ -110,9 +133,11 @@ echo '{"list":"Wocheneinkauf","mode":"replace","items":[
 
 Regeln:
 - **Abendessen** = das gekochte Tagesgericht → `{"date","entryType":"dinner","recipe":"<Name>"}`. **Dienstag = Takeaway → kein Dinner** (außer der Nutzer hat unter „Besonderheiten" gesagt, dass Di gekocht wird). **Frühstück nie** eintragen.
-- **Mittagessen (Hybrid):**
-  - **Reste vom Vortag** → verlinke einfach das **Rezept des Vortagsgerichts**: `{"date","entryType":"lunch","recipe":"<Vortagsgericht>"}` (anklickbar im Kalender).
-  - **Frischer Salat/Bowl ohne eigenes Rezept** → als Notiz: `{"date","entryType":"lunch","title":"Frischer Salat","text":"kurz, woraus"}`.
+- **Mittagessen:**
+  - **Reste vom Vortag** → verlinke das **Rezept des Vortagsgerichts**: `{"date","entryType":"lunch","recipe":"<Vortagsgericht>"}` (anklickbar im Kalender).
+  - **Werktag ohne Reste** → Notiz `{"date","entryType":"lunch","title":"Takeaway","text":"keine Reste – auswärts essen"}`.
+  - **Wochenende** → je nach Antwort aus Step 2: Reste (Rezept-Link wie oben), **eigenes Mittagsrezept** (`"recipe":"<Name aus 6a>"`) oder **gar kein Eintrag**.
+  - **Keine** Salat-/Bowl-Notizen mehr. Ein Mittagseintrag ist entweder ein Rezept-Link oder „Takeaway" — nie eine Notiz, bei der unklar ist, wie man sie zubereitet.
 - Nutze die **exakten Rezeptnamen** aus 6a (bzw. die Pool-Namen der 🟢-Favoriten). `recipe` akzeptiert Name **oder** slug.
 
 ```
@@ -120,7 +145,7 @@ echo '{"replace":true,"entries":[
   {"date":"2026-06-22","entryType":"dinner","recipe":"Gericht A"},
   {"date":"2026-06-23","entryType":"lunch","recipe":"Gericht A"},
   {"date":"2026-06-23","entryType":"dinner","recipe":"Gericht B"},
-  {"date":"2026-06-24","entryType":"lunch","title":"Frischer Salat","text":"Feldsalat, Radieschen, Sauerteig"}
+  {"date":"2026-06-24","entryType":"lunch","title":"Takeaway","text":"keine Reste – auswärts essen"}
 ]}' | python ~/.claude/skills/meal-plan/mealie_api.py mealplan-set
 ```
 `replace:true` (Default) baut den Kalender im betroffenen Datumsbereich jede Woche neu auf (idempotent — erneuter Lauf dupliziert nicht). Nur wenn manuell ergänzte Kalender-Einträge erhalten bleiben sollen → `replace:false`.
@@ -135,6 +160,16 @@ Nach finaler Bestätigung (nicht vor Zufriedenheitsabfrage): Hänge an `history.
 
 Einträge älter als ~8 Wochen dürfen entfernt werden.
 
+### 7b. Inventar aktualisieren
+
+Ebenfalls nach finaler Bestätigung: Schreibe `inventar.md` so um, dass es den **voraussichtlichen Stand nach dieser Woche** zeigt:
+- Verbrauchte Mengen abziehen (1 kg Karotten, 600 g verplant → „ca. 400 g"); komplett verplante Posten streichen.
+- Posten mit „Menge offen", die im Plan vorkommen, behalten und mit „(angebrochen)" markieren — streichen nur, wenn der Plan sie sicher aufbraucht.
+- **Nichts hinzufügen** (auch keine Einkaufs-Überhänge) — neue Bestände trägt der Nutzer ein, wenn er neu Inventur macht.
+- `Stand:` auf das heutige Datum setzen und darunter vermerken: „nach Planung Woche YYYY-MM-DD (geschätzt)".
+
+Wenn der Nutzer später eine neue Inventarliste liefert (z. B. aus der Claude-App), ersetzt sie die Datei komplett.
+
 ### 8. Favoriten: Hinweis statt sofortiges Speichern
 
 Alle neuen Gerichte liegen durch Step 6a bereits als `aktuell` in Mealie. Favoriten werden **erst nach dem Kochen** festgelegt — wenn der Nutzer weiß, ob ein Gericht wirklich gut war. Sage daher am Ende nur kurz:
@@ -142,6 +177,20 @@ Alle neuen Gerichte liegen durch Step 6a bereits als `aktuell` in Mealie. Favori
 > „Die Rezepte stehen in Mealie (Tag `aktuell`). Wenn nächste Woche eines davon ein Volltreffer war, sag mir Bescheid — dann mache ich es zum Favoriten."
 
 Das eigentliche Promoten passiert dann in **Step 0** des nächsten Laufs (`promote`). Nicht hier vorab speichern.
+
+## Alt-Rezepte importieren (auf Anfrage)
+
+Wird ausgelöst, wenn der Nutzer **alte/eigene Rezepte** zum Aufnehmen liefert (egal welches Format). Läuft **außerhalb** des normalen Wochenplan-Ablaufs. Vorgehen:
+
+1. **Parsen** — Rezept(e) in beliebigem Format einlesen.
+2. **Prüfen & normalisieren** — auf Vollständigkeit/Konsistenz achten: konkrete Mengen, sinnvoll geordnete Schritte, plausible Zeiten (`prepTime`/`performTime`/`totalTime`), KI-Artefakte aus Namen entfernen (z. B. „… mindestens -20 % Kalorien …"). Lücken still ergänzen.
+3. **Vorstellen** — das vollständige normalisierte Rezept (Zutaten + Schritte) im Chat zur Freigabe zeigen — **immer nur ein Rezept auf einmal**.
+4. **Nach Freigabe als Favorit pushen** (direkt in den `Speiseplan`-Pool):
+   ```
+   echo '{"name":"…","tags":["Speiseplan"],"recipeServings":…,"ingredients":["Menge + Zutat","…"],"instructions":["Schritt 1 …","Schritt 2 …"]}' | python ~/.claude/skills/meal-plan/mealie_api.py add
+   ```
+   `tags:["Speiseplan"]` macht es direkt zum dauerhaften Favoriten (fehlende Tags werden automatisch erstellt).
+5. **Nächstes Rezept** — zurück zu Schritt 3, bis alle abgearbeitet sind.
 
 ## Mealie-Integration
 
@@ -162,7 +211,7 @@ Befehle (Details + JSON-Formate stehen im Skript-Header und in `mealie-api.md`):
 | Alte Wochen-Rezepte löschen | `… clear-week` |
 | Einkaufsliste + Shop-Labels setzen | `… shopping-set` (stdin: `{"list","items":[{name,label}]}`) |
 | Wochen-Kalender füllen (Mittag/Abend) | `… mealplan-set` (stdin: `{"replace":true,"entries":[{date,entryType,recipe\|title,text}]}`) |
-| Einzelnes Rezept anlegen (selten) | `… add` (stdin: ein Rezept-JSON) |
+| Einzelnes Rezept anlegen (selten) | `… add` (stdin: ein Rezept-JSON; mit `"tags":["Speiseplan"]` direkt als Favorit) |
 
 Hintergrund Rezepte: robuster Weg POST(Name) → GET → Felder setzen → PUT; fehlende Tags/Kategorien/Labels werden automatisch erstellt. Pfad-Unterschiede (`households` vs `groups`) erkennt das Skript selbst.
 
@@ -181,7 +230,7 @@ Details und Hintergründe der API: siehe `mealie-api.md` im Skill-Verzeichnis (n
 ## Wichtige Hinweise
 
 - Antworte durchgehend auf Deutsch
-- Halte dich an die zwei Fragen (Step 2) + die eine Nicht-Lebensmittel-Frage (Step 6b), stelle keine weiteren Fragen vorab
+- Halte dich an die zwei Fragen (Step 2, plus die Wochenend-Mittag-Frage, falls ein Wochenende im Zeitraum liegt) + die Vorrats-/Nicht-Lebensmittel-Runde (Step 6b), stelle keine weiteren Fragen vorab
 - Nur wenn etwas in den Antworten des Nutzers wirklich unklar ist, nachfragen
 - Rezepte mit konkreten Mengen und Garzeiten, keine Platzhalter
 - **Token sparen:** Inhalte EINMAL als JSON erzeugen und an `mealie_api.py` geben; im Chat nur Zusammenfassung + Mealie-Links — keine vollen Rezepte/Listen doppelt ausschreiben. `mealie-api.md` nur bei Problemen lesen, nicht in jedem Lauf.
